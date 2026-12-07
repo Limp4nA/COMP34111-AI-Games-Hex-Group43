@@ -1,5 +1,5 @@
 import argparse
-import sys
+from collections import Counter
 import subprocess
 import os
 import time
@@ -11,7 +11,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(
         prog="autoHex",
         description=(
-            "Run 10 games of Hex. By default, two naive agents will play. "
+            "Runs n games of Hex. By default, two naive agents will play 10 games. "
         ),
     )
     parser.add_argument(
@@ -70,38 +70,73 @@ if __name__ == "__main__":
     player2_moves = 0
     player1_total_time = 0
     player2_total_time = 0
+    player1_endings = Counter()
+    player2_endings = Counter()
     games_played = 0
+    unfinished_games = []
 
     for i in range(number):
+
         if not os.path.exists(os.path.join(log_dir, f'test{i}.log')):
+            unfinished_games.append(i)
             continue
+
+        game_player1_moves = 0
+        game_player2_moves = 0
+        game_player1_time = 0
+        game_player2_time = 0
+        winner = None
+        ending = None
+
         with open((os.path.join(log_dir, f'test{i}.log')), 'r') as f:
             for line in f:
                 items = line.strip().split(",")
+
                 if items[0].isdigit():
                     if items[1] == "A":
-                        player1_moves += 1
+                        game_player1_moves += 1
                     elif items[1] == "B":
-                        player2_moves += 1
+                        game_player2_moves += 1
 
                 elif items[0] == "A":
-                    player1_total_time += int(items[1])
+                    game_player1_time += int(items[1])
 
                 elif items[0] == "B":
-                    player2_total_time += int(items[1])
+                    game_player2_time += int(items[1])
 
                 elif items[0] == "winner":
-                    if items[1] == "A":
-                        player1_wins += 1
-                        games_played += 1
-                    elif items[1] == "B":
-                        player2_wins += 1
-                        games_played += 1
+                    winner = items[1]
+                    ending = items[2]
+
+        if winner != "A" and winner != "B":
+            unfinished_games.append(i)
+            continue
+
+        games_played += 1
+        player1_moves += game_player1_moves
+        player2_moves += game_player2_moves
+        player1_total_time += game_player1_time
+        player2_total_time += game_player2_time
+        if winner == "A":
+            player1_wins += 1
+        else:
+            player2_wins += 1
+
+        if ending != "WIN":
+            if winner == "A":
+                player2_endings[ending] += 1
+            else:
+                player1_endings[ending] += 1
+
     if player1_moves != 0:
-        player1_avg = player1_total_time / player1_moves / 1000000000
+        player1_avg = player1_total_time / player1_moves / 1000000
+    else:
+        player1_avg = 0
 
     if player2_moves != 0:
-        player2_avg = player2_total_time / player2_moves / 1000000000
+        player2_avg = player2_total_time / player2_moves / 1000000
+    else:
+        player2_avg = 0
 
     if games_played != 0:
         player1_perc = (player1_wins / games_played) * 100
@@ -113,14 +148,20 @@ if __name__ == "__main__":
 
 
     with open((os.path.join(log_dir, "results.txt")), "w") as f:
-        f.write(f"Number of games played: {number}\n")
-        f.write(f"Player 1: {args.player1}\n")
-        f.write(f"Player 1 wins: {player1_wins}\n")
-        f.write(f"Player 1 win rate: {player1_perc}\n")
-        f.write(f"Player 2: {args.player2}\n")
-        f.write(f"Player 2 wins: {player2_wins}\n")
-        f.write(f"Player 2 win rate: {player2_perc}\n")
-        f.write("Average time per move\n")
-        f.write(f"Player 1: {player1_avg} seconds\n")
-        f.write(f"Player 2: {player2_avg} seconds\n")
+        f.write(f"Games finished: {games_played}\n")
+        f.write(f"Games unfinished: {len(unfinished_games)}, games:{unfinished_games}\n")
 
+        f.write(f"Bot A: {args.player1}\n")
+        f.write(f"Bot A wins: {player1_wins} ({player1_perc:.1f}%)\n")
+        f.write(f"Bot A lost by: {dict(player1_endings)}\n")
+
+        f.write(f"Bot B: {args.player2}\n")
+        f.write(f"Bot B wins: {player2_wins} ({player2_perc:.1f}%)\n")
+        f.write(f"Bot B lost by: {dict(player2_endings)}\n")
+
+        f.write("Average time per move\n")
+        f.write(f"Bot A: {player1_avg:.1f} ms\n")
+        f.write(f"Bot B: {player2_avg:.1f} ms\n")
+
+    with open(os.path.join(log_dir, "results.txt")) as f:
+        print(f.read())
