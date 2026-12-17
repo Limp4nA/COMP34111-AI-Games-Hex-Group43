@@ -2,36 +2,44 @@ from math import log, sqrt
 import random
 from time import perf_counter
 
-from src.Board import Board
+from agents.Group043.simBoard import Board as SimBoard, SIZE
 from src.Colour import Colour
 from src.Move import Move
 
 
 class BoardState:
+    COLOURS = {Colour.RED: 1, Colour.BLUE: 2}
 
     def __init__(self, board):
-        self.board = board
         self.size = board.size
+        if self.size != SIZE:
+            raise ValueError(f"simBoard supports only {SIZE}x{SIZE} boards")
+        self.board = SimBoard()
+        for x, row in enumerate(board.tiles):
+            for y, tile in enumerate(row):
+                if tile.colour is not None:
+                    self.play((x, y), tile.colour)
 
     def copy(self):
-        board = Board(self.size)
-        for x, row in enumerate(self.board.tiles):
-            for y, tile in enumerate(row):
-                board.tiles[x][y].colour = tile.colour
-        return BoardState(board)
+        state = BoardState.__new__(BoardState)
+        state.size = self.size
+        state.board = self.board.copy()
+        return state
 
     def legal_moves(self):
-        return [(x, y) for x, row in enumerate(self.board.tiles)
-                for y, tile in enumerate(row) if tile.colour is None]
+        return [divmod(cell, self.size) for cell in self.board.legal_moves()]
 
     def play(self, move, colour):
-        self.board.set_tile_colour(*move, colour)
+        x, y = move
+        self.board.play(x * self.size + y, self.COLOURS[colour])
 
     def won(self, colour):
-        return self.board.has_ended(colour)
+        return self.board.winner() == self.COLOURS[colour]
 
     def undo(self, move):
-        self.board.set_tile_colour(*move, None)
+        x, y = move
+        assert self.board.history[-1] == x * self.size + y
+        self.board.undo()
 
 
 class Node:
