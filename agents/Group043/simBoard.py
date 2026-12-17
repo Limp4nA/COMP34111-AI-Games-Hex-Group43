@@ -115,7 +115,8 @@ class Board:
 
     def copy(self):
 
-        new_board = Board()
+        new_board = Board.__new__(Board)
+        new_board.neighbors = self.neighbors
         new_board.cells = self.cells[:]
         new_board.history = self.history[:]
         new_board.parent = self.parent[:]
