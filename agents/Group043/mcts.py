@@ -1,4 +1,5 @@
-from math import log, sqrt
+from math import log, sqrt, ceil
+from collections import deque
 import random
 from time import perf_counter
 
@@ -42,9 +43,52 @@ class BoardState:
         self.board.undo()
 
 
+    def move_scores(self, player):
+        """Rank empty cells by their participation in short paths for both sides."""
+        cells, neighbors, n = self.board.cells, self.board.neighbors, self.size
+        def distances(colour, reverse):
+            dist = [1000] * (n*n)
+            q = deque()
+            for i in range(n):
+                edge = n-1 if reverse else 0
+                v = edge*n+i if colour == 1 else i*n+edge
+                if cells[v] != 3-colour:
+                    dist[v] = int(cells[v] == 0)
+                    (q.append if dist[v] else q.appendleft)(v)
+            while q:
+                u = q.popleft()
+                for v in neighbors[u]:
+                    if cells[v] == 3-colour:
+                        continue
+                    cost = int(cells[v] == 0)
+                    d = dist[u]+cost
+                    if d < dist[v]:
+                        dist[v] = d
+                        (q.append if cost else q.appendleft)(v)
+            return dist
+        own = self.COLOURS[player]
+        maps = [(distances(c, False), distances(c, True)) for c in (own, 3-own)]
+        legal = self.board.legal_moves()
+        if not legal:
+            return {}
+        paths = [[a[v]+b[v]-1 for v in legal] for a,b in maps]
+        minima = [min(path) for path in paths]
+        scores = {}
+        for i,v in enumerate(legal):
+            x,y = divmod(v,n)
+            score = 0.0
+            for k,weight in ((0, 1.0), (1, 1.15)):
+                d = paths[k][i]
+                if d < 1000:
+                    score += weight * (2.0 / max(1, d) + 1.0 / (1+d-minima[k]))
+            score += 0.12 * (1-max(abs(x-(n-1)/2),abs(y-(n-1)/2))/(n/2))
+            scores[(x,y)] = score
+        return scores
+
+
 class Node:
     __slots__ = ('move', 'player', 'parent', 'children', 'untried',
-                 'visits', 'wins', 'winner')
+                 'visits', 'wins', 'winner', 'ranked')
 
     def __init__(self, move, player, parent=None, legal_moves=(), winner=None):
         self.move = move
@@ -55,6 +99,7 @@ class Node:
         self.visits = 0
         self.wins = 0
         self.winner = winner
+        self.ranked = False
 
     @property
     def win_rate(self):
@@ -87,10 +132,13 @@ class MCTS:
         self.last_root = None
 
     def expand(self, node, state, player):
-        index = self.rng.randrange(len(node.untried))
-        move = node.untried[index]
-        node.untried[index] = node.untried[-1]
-        node.untried.pop()
+        if not node.ranked:
+            self.rng.shuffle(node.untried)
+            if hasattr(state, 'move_scores'):
+                scores = state.move_scores(player)
+                node.untried.sort(key=lambda m: scores[m])
+            node.ranked = True
+        move = node.untried.pop()
         state.play(move, player)
         winner = player if state.won(player) else None
         child = Node(move, player, node,
@@ -102,6 +150,18 @@ class MCTS:
         moves = state.legal_moves()
         self.rng.shuffle(moves)
         other = Colour.opposite(player)
+        # Guide the first few plies, then use cheap random completion.
+        for _ in range(min(4, len(moves))):
+            if not hasattr(state, 'move_scores'):
+                break
+            scores = state.move_scores(player)
+            candidates = sorted(moves, key=scores.get, reverse=True)[:5]
+            move = self.rng.choice(candidates)
+            moves.remove(move)
+            state.play(move, player)
+            if state.won(player):
+                return player
+            player, other = other, player
         for move in moves:
             state.play(move, player)
             player, other = other, player
@@ -118,7 +178,10 @@ class MCTS:
     def iteration(self, root, initial_state, player):
         state = initial_state.copy()
         node = root
-        while not node.winner and not node.untried and node.children:
+        # Progressive widening: explore strong candidates first, but allow
+        # more children as visits increase (no permanent move exclusion).
+        while (not node.winner and node.children and
+               (not node.untried or len(node.children) >= max(1, ceil(2 * sqrt(node.visits))))):
             node = self.selection_policy(node, self.exploration)
             state.play(node.move, player)
             player = Colour.opposite(player)
@@ -130,7 +193,7 @@ class MCTS:
 
     def choose_move(self, board, colour, turn, opp_move=None):
         start = perf_counter()
-        state = self.state_factory(board).copy()
+        state = self.state_factory(board)
         moves = state.legal_moves()
         self.last_iterations = 0
         self.last_root = None
@@ -168,5 +231,10 @@ class MCTS:
                and perf_counter() < deadline):
             self.iteration(root, state, colour)
             self.last_iterations += 1
-        move = self.final_policy(root).move if root.children else self.rng.choice(moves)
+        if root.children:
+            move = self.final_policy(root).move
+        elif hasattr(state, 'move_scores'):
+            move = max(moves, key=state.move_scores(colour).get)
+        else:
+            move = self.rng.choice(moves)
         return Move(*move)
