@@ -2,10 +2,15 @@ from math import log, sqrt, ceil
 from collections import deque
 import random
 from time import perf_counter
+from functools import cache
+from copy import copy
+
 
 from agents.Group043.simBoard import Board as SimBoard, SIZE
 from src.Colour import Colour
 from src.Move import Move
+
+
 
 class BoardState:
     COLOURS = {Colour.RED: 1, Colour.BLUE: 2}
